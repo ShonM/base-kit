@@ -49,19 +49,31 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Auto-squash-merge PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          gh pr merge "$PR_NUMBER" --squash --delete-branch --admin || \
-          gh pr merge "$PR_NUMBER" --squash --delete-branch
+          set -euo pipefail
+          # Merge via the GitHub API so this works without local git state.
+          gh api --method PUT \
+            "repos/${GH_REPO}/pulls/${PR_NUMBER}/merge" \
+            -f merge_method=squash \
+            -f commit_title="${PR_TITLE} (#${PR_NUMBER})"
 
       - name: Checkout main and tag release
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
+          fetch-tags: true
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create version tag if missing
@@ -70,14 +82,14 @@ jobs:
         run: |
           set -euo pipefail
           # Ensure we have the post-merge main tip
-          git fetch origin main
+          git fetch origin main --tags
           git checkout main
           git reset --hard origin/main
 
           VERSION="$(node -p "require('./package.json').version")"
           TAG="v${VERSION}"
 
-          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null; then
             echo "Tag ${TAG} already exists — skipping."
             exit 0
           fi
